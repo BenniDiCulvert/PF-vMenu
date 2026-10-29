@@ -43,6 +43,8 @@ namespace vMenuShared
             vmenu_disable_player_stats_setup,
             pfvmenu_moshnotify_setting,
             vmenu_disable_radar_control,
+            vmenu_disable_clipboard_dui_fallback,
+            vmenu_disable_clipboard_nui_button_fallback,
 
             // Vehicle Chameleon Colours
             vmenu_using_chameleon_colours,

@@ -107,10 +107,7 @@ namespace vMenuClient
             }
         }
 
-        public static void CopyToClipboard(string text)
-        {
-            SendNuiMessage(JsonConvert.SerializeObject(new { type = "copyToClipboard", text }));
-        }
+        public static Task<bool> CopyToClipboard(string text) => ClipboardManager.CopyToClipboard(text);
 
         public static string ShortenLabelText(string itemText, string labelText)
         {

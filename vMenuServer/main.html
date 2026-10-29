@@ -68,6 +68,37 @@
 </style>
 
 <style>
+  #clipboard-copy-button {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    z-index: 10000;
+    display: none;
+    transform: translate(-50%, -50%);
+    box-sizing: border-box;
+    max-width: 90vw;
+    padding: clamp(0.65rem, 1.5vh, 1rem) clamp(1rem, 3vw, 2rem);
+    color: white;
+    background: #3a3a3a;
+    border: 2px solid white;
+    border-radius: 0.25rem;
+    font: inherit;
+    font-size: clamp(1rem, 2vw, 1.5rem);
+    font-family: GtaFont, sans-serif;
+    cursor: pointer;
+  }
+
+  #clipboard-copy-button:hover {
+    background: #4a4a4a;
+  }
+
+  #clipboard-copy-button:focus-visible {
+    outline: 2px solid white;
+    outline-offset: 1px;
+  }
+</style>
+
+<style>
   #timer-container * {
     margin: 0;
     padding: 0;
@@ -236,6 +267,8 @@
     </div>
   </div>
 
+  <button id="clipboard-copy-button" type="button">Copy to clipboard</button>
+
   <div id="timer-container">
     <div id="timer-box">
       <span id="timer-label">PRACTICE TIMER</span>
@@ -251,8 +284,7 @@
     </div>
   </div>
 
-  <div id="importexport-body"
-       hidden>
+  <div id="importexport-body" hidden>
     <button id="close-button">×</button>
     <h2 class="mt">IMPORTANT</h2>
     <p class="mb"><strong>Use this feature at your own risk, YOU are
@@ -261,9 +293,7 @@
     <input type="checkbox"> I accept the risk and take full responsibility
     for my actions, now let me in!
     <div class="mt mb">
-      <div class="error"
-           id="error-div"
-           hidden>
+      <div class="error" id="error-div" hidden>
       </div>
       <div class="grid">
         <div class="column">
@@ -275,10 +305,7 @@
                 replace any existing data.
                 Make a backup before you do this!
               </p>
-              <textarea id="import-data"
-                        class="mt mb"
-                        placeholder="Paste the JSON data in here."
-                        rows="5"></textarea>
+              <textarea id="import-data" class="mt mb" placeholder="Paste the JSON data in here." rows="5"></textarea>
               <p class="mt mb">Alternatively, select a JSON file
                 containing exported data directly.</p>
               <strong>Note:</strong>
@@ -286,9 +313,7 @@
                 This probably won't work when you're in
                 fullscreen mode.
               </p>
-              <input type="file"
-                     id="import-file"
-                     placeholder="Import a file">
+              <input type="file" id="import-file" placeholder="Import a file">
               <hr>
               <button type="submit">Click to import data</button>
             </div>
@@ -320,11 +345,9 @@
                   <kbd>.json</kbd> file.
                 </li>
               </ol>
-              <textarea rows="5"
-                        disabled
-                        class="mt left"
-                        placeholder="Exported data will appear here automatically, if you see this text, something went wrong :("
-                        id="output"></textarea>
+              <textarea rows="5" disabled class="mt left"
+                placeholder="Exported data will appear here automatically, if you see this text, something went wrong :("
+                id="output"></textarea>
 
             </div>
           </form>
@@ -399,30 +422,137 @@
       });
     }
 
-    function copyToClipboard(text) {
-      let textArea = document.createElement('textarea');
+    const clipboardPrompt = {
+      button: document.querySelector('#clipboard-copy-button'),
+      activeRequest: null,
+      inactivityTimeout: null
+    };
+    const clipboardPromptInactivityMs = 10000;
+
+    function postClipboardCallback(requestId, stage, success, details) {
+      fetch(`https://${GetParentResourceName()}/copyToClipboardCallback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify({
+          sender: 'nui',
+          requestId,
+          stage,
+          success,
+          details
+        })
+      }).catch(function () { });
+    }
+
+    function attemptCopyToClipboard(text) {
+      const textArea = document.createElement('textarea');
       textArea.value = text;
+      textArea.setAttribute('readonly', '');
+      textArea.style.position = 'fixed';
+      textArea.style.top = '0';
+      textArea.style.left = '-10000px';
+      textArea.style.opacity = '0';
 
+      let successful = false;
+      let details = null;
       document.body.appendChild(textArea);
-      textArea.focus();
-      textArea.select();
 
-      const errMsg = '^1[vMenu] [ERROR]^7 Failed to copy text';
       try {
-        let successful = document.execCommand('copy');
-        if (successful) {
-          console.log('^5[vMenu] [INFO]^7 Text copied to clipboard');
-        }
-        else
-        {
-          console.log(errMsg);
+        textArea.focus();
+        textArea.select();
+        successful = document.execCommand('copy');
+        if (!successful) {
+          details = "document.execCommand('copy') returned false";
         }
       }
       catch (err) {
-        console.error(errMsg + ": ", err);
+        details = "document.execCommand('copy') failed: " + err;
+      }
+      finally {
+        document.body.removeChild(textArea);
       }
 
-      document.body.removeChild(textArea);
+      return { successful, details };
+    }
+
+    function clearClipboardPromptTimeout() {
+      if (clipboardPrompt.inactivityTimeout !== null) {
+        clearTimeout(clipboardPrompt.inactivityTimeout);
+        clipboardPrompt.inactivityTimeout = null;
+      }
+    }
+
+    function completeClipboardRequest(request, successful, details) {
+      if (clipboardPrompt.activeRequest !== request) {
+        return;
+      }
+
+      clearClipboardPromptTimeout();
+      clipboardPrompt.button.style.display = 'none';
+      clipboardPrompt.activeRequest = null;
+
+      postClipboardCallback(request.requestId, 'result', successful, details);
+    }
+
+    function resetClipboardPromptTimeout() {
+      const request = clipboardPrompt.activeRequest;
+      if (!request) {
+        return;
+      }
+
+      clearClipboardPromptTimeout();
+      clipboardPrompt.inactivityTimeout = setTimeout(function () {
+        completeClipboardRequest(request, false, 'Timed out waiting for manual clipboard button click');
+      }, clipboardPromptInactivityMs);
+    }
+
+    function showClipboardPrompt(request) {
+      if (clipboardPrompt.activeRequest !== request) {
+        return;
+      }
+
+      clipboardPrompt.button.style.display = 'block';
+      clipboardPrompt.button.focus();
+      resetClipboardPromptTimeout();
+    }
+
+    clipboardPrompt.button.addEventListener('pointerdown', resetClipboardPromptTimeout);
+    clipboardPrompt.button.addEventListener('keydown', resetClipboardPromptTimeout);
+    clipboardPrompt.button.addEventListener('click', function () {
+      const request = clipboardPrompt.activeRequest;
+      if (!request) {
+        return;
+      }
+
+      const result = attemptCopyToClipboard(request.text);
+      completeClipboardRequest(request, result.successful, result.details);
+    });
+
+    async function copyToClipboard(text, requestId, useButtonFallback) {
+      const request = {
+        requestId,
+        text
+      };
+
+      clearClipboardPromptTimeout();
+      clipboardPrompt.button.style.display = 'none';
+      clipboardPrompt.activeRequest = request;
+
+      if (useButtonFallback) {
+        showClipboardPrompt(request);
+        return;
+      }
+
+      let tries = 0;
+      while (!document.hasFocus() && tries++ < 20) {
+        window.focus();
+        await new Promise(resolve => setTimeout(resolve, 25));
+        if (clipboardPrompt.activeRequest !== request) {
+          return;
+        }
+      }
+
+      const result = attemptCopyToClipboard(text);
+      completeClipboardRequest(request, result.successful, result.details);
     }
 
     const userInputData = {
@@ -448,8 +578,7 @@
       userInputData.container.style.display = 'none';
     }
 
-    function sendUserInputResult()
-    {
+    function sendUserInputResult() {
       fetch(`https://${GetParentResourceName()}/userInputReceiveResult`, {
         method: 'POST',
         headers: {
@@ -461,8 +590,7 @@
       });
     }
 
-    function sendUserInputCancelled()
-    {
+    function sendUserInputCancelled() {
       fetch(`https://${GetParentResourceName()}/userInputCancel`, {
         method: 'POST',
         headers: {
@@ -524,7 +652,7 @@
         document.getElementById("output").innerText = JSON.stringify(data.data);
       }
       else if (type === 'copyToClipboard') {
-        copyToClipboard(data.data.text);
+        copyToClipboard(data.data.text, data.data.requestId, data.data.useButtonFallback);
       }
       else if (type === 'userInput:display') {
         displayUserInput(

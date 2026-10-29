@@ -82,6 +82,9 @@
     <None Update="main.html">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Update="clipboard.html">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Update="vehiclethumbnail.html">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

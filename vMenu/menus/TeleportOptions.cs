@@ -4,9 +4,11 @@ using System.Linq;
 using System.Threading.Tasks;
 
 using Newtonsoft.Json;
+
 using CitizenFX.Core;
 
 using MenuAPI;
+
 using vMenuClient.MenuAPIWrapper;
 
 using static CitizenFX.Core.Native.API;
@@ -504,11 +506,18 @@ namespace vMenuClient
             if (IsAllowed(Permission.TPTeleportToCoord))
             {
                 var copyCoordinatesBtn = new MenuItem("Copy Coordinates", "Copy your current coordinates to the clipboard.").ToWrapped();
-                copyCoordinatesBtn.Selected += (_s, _args) =>
+                copyCoordinatesBtn.Selected += async (_s, _args) =>
                 {
                     var pos = Game.PlayerPed.Position;
-                    CopyToClipboard($"X={pos.X}, Y={pos.Y}, Z={pos.Z}");
-                    Notify.Info("Coordinates copied to the clipboard.");
+                    var ok = await CopyToClipboard($"X={pos.X}, Y={pos.Y}, Z={pos.Z}");
+                    if (ok)
+                    {
+                        Notify.Info("Coordinates copied to the clipboard.");
+                    }
+                    else
+                    {
+                        Notify.Error("Failed to copy coordinates to the clipboard.");
+                    }
                 };
 
                 setTpSect.Add(copyCoordinatesBtn);

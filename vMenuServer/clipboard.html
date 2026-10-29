@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: transparent;
+    }
+
+    #copy-button {
+      display: block;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      outline: none;
+      appearance: none;
+      background: transparent;
+      color: transparent;
+      text-shadow: none;
+    }
+  </style>
+</head>
+
+<body>
+  <button id="copy-button" type="button">Dummy text needed for mouse events</button>
+
+  <script>
+    const query = new URLSearchParams(window.location.search);
+    const resourceName = query.get('resource');
+    const copyButton = document.getElementById('copy-button');
+
+    let pendingCopy = null;
+
+    function postClipboardCallback(requestId, stage, success, details) {
+      if (!resourceName || !Number.isInteger(requestId)) {
+        return;
+      }
+
+      fetch(`https://${resourceName}/copyToClipboardCallback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify({
+          sender: 'dui',
+          requestId,
+          stage,
+          success,
+          details
+        })
+      }).catch(function () { });
+    }
+
+    function attemptCopyToClipboard(text) {
+      const textArea = document.createElement('textarea');
+      textArea.value = text;
+      textArea.setAttribute('readonly', '');
+      textArea.style.position = 'fixed';
+      textArea.style.left = '-10000px';
+      textArea.style.top = '0';
+      document.body.appendChild(textArea);
+
+      let successful = false;
+      let details = null;
+      try {
+        textArea.focus();
+        textArea.select();
+        successful = document.execCommand('copy');
+        if (!successful) {
+          details = "document.execCommand('copy') returned false";
+        }
+      }
+      catch (err) {
+        details = "document.execCommand('copy') failed: " + err;
+      }
+      finally {
+        document.body.removeChild(textArea);
+      }
+
+      return { successful, details };
+    }
+
+    window.addEventListener('message', function (event) {
+      const data = event.data;
+      if (!data || data.type !== 'copyToClipboard' || !Number.isInteger(data.requestId)) {
+        return;
+      }
+
+      pendingCopy = {
+        requestId: data.requestId,
+        text: data.text || ''
+      };
+      postClipboardCallback(pendingCopy.requestId, 'armed', true, null);
+    });
+
+    copyButton.addEventListener('click', function () {
+      const request = pendingCopy;
+      if (!request) {
+        return;
+      }
+
+      pendingCopy = null;
+      const result = attemptCopyToClipboard(request.text);
+      postClipboardCallback(request.requestId, 'result', result.successful, result.details);
+    });
+
+    window.addEventListener('DOMContentLoaded', function () {
+      postClipboardCallback(0, 'ready', true, null);
+    });
+  </script>
+</body>
+
+</html>

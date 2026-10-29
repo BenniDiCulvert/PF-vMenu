@@ -272,7 +272,7 @@ namespace vMenuClient
             wereSpawnsNetworked.Clear();
         }
 
-        public async static Task CopyEntitiesToClipboard()
+        public async static Task<bool> CopyEntitiesToClipboard()
         {
             StringBuilder sb = new StringBuilder();
             foreach (var entity in localEntities)
@@ -292,7 +292,7 @@ namespace vMenuClient
                 await Delay(1);
             }
 
-            CommonFunctions.CopyToClipboard(sb.ToString());
+            return await CommonFunctions.CopyToClipboard(sb.ToString());
         }
 
         private static Quaternion RotationRollPitchYawDegQuat(Vector3 rot)

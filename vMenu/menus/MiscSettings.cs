@@ -377,7 +377,7 @@ namespace vMenuClient.menus
                     }
                 };
 
-                entityOutlinesMenu.OnItemSelect += (sender, item, index) =>
+                entityOutlinesMenu.OnItemSelect += async (sender, item, index) =>
                 {
                     if (item == copyEntityInfo)
                     {
@@ -459,8 +459,15 @@ namespace vMenuClient.menus
                             return;
                         }
 
-                        CopyToClipboard(info);
-                        Notify.Info("Entity information copied to the clipboard.");
+                        var ok = await CopyToClipboard(info);
+                        if (ok)
+                        {
+                            Notify.Info("Entity information copied to the clipboard.");
+                        }
+                        else
+                        {
+                            Notify.Error("Failed to copy entity information to the clipboard.");
+                        }
                     }
                 };
 
@@ -657,7 +664,15 @@ namespace vMenuClient.menus
                     }
                     else if (item == copySpawnedToClipboard)
                     {
-                        await EntitySpawner.CopyEntitiesToClipboard();
+                        var ok = await EntitySpawner.CopyEntitiesToClipboard();
+                        if (ok)
+                        {
+                            Notify.Info("Spawned entity information copied to the clipboard.");
+                        }
+                        else
+                        {
+                            Notify.Error("Failed to copy spawned entity information to the clipboard.");
+                        }
                     }
                     else if (item == removeLastSpawnedEntity)
                     {
@@ -995,8 +1010,15 @@ namespace vMenuClient.menus
                     var ped = Game.PlayerPed;
                     var pos = ped.Position;
                     var heading = ped.Heading;
-                    CopyToClipboard($"X={pos.X}, Y={pos.Y}, Z={pos.Z}, H={heading}");
-                    Notify.Info("Coordinates copied to the clipboard.");
+                    var ok = await CopyToClipboard($"X={pos.X}, Y={pos.Y}, Z={pos.Z}, H={heading}");
+                    if (ok)
+                    {
+                        Notify.Info("Coordinates copied to the clipboard.");
+                    }
+                    else
+                    {
+                        Notify.Error("Failed to copy coordinates to the clipboard.");
+                    }
                 }
                 // export data
                 else if (item == exportData)

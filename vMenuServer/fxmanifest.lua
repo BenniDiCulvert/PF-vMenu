@@ -32,6 +32,7 @@ files {
     'config/languages/*.json',
     'config/locations/*.json',
     'main.html',
+    'clipboard.html',
     'menu-header-background.png',
     'plates/*.png',
     'vehiclethumbnail.html',
