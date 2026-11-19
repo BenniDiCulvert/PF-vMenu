@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -8,6 +10,7 @@ using CitizenFX.Core;
 using MenuAPI;
 
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 using vMenuClient.data;
 
@@ -54,6 +57,191 @@ namespace vMenuClient.menus
             {11, 15},
         };
 
+        private const string ClothingPlaceholdersFile = "config/clothing-placeholders.json";
+        private static bool clothingPlaceholdersLoaded;
+        private static Dictionary<uint, Dictionary<int, Dictionary<int, HashSet<int>>>> clothingPlaceholders = new();
+
+        // Load once per resource lifetime, and only publish fully validated, build-matched data.
+        private static void LoadClothingPlaceholders()
+        {
+            if (clothingPlaceholdersLoaded)
+            {
+                return;
+            }
+
+            clothingPlaceholdersLoaded = true;
+            try
+            {
+                var json = LoadResourceFile(GetCurrentResourceName(), ClothingPlaceholdersFile);
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    ReportClothingPlaceholdersDisabled(json == null ? "file is missing or unreadable" : "file is empty");
+                    return;
+                }
+
+                var root = ParseClothingPlaceholderJson(json);
+                // Ignore additional top-level fields, such as comments or generator metadata.
+                var configuredBuild = ParsePlaceholderInteger(root["gameBuild"], "gameBuild");
+                if (configuredBuild == 0)
+                {
+                    throw new JsonSerializationException("'gameBuild': expected a positive integer.");
+                }
+
+                var parsed = new Dictionary<uint, Dictionary<int, Dictionary<int, HashSet<int>>>>
+                {
+                    [(uint)PedHash.FreemodeFemale01] = ParsePlaceholderComponents(root["female"]),
+                    [(uint)PedHash.FreemodeMale01] = ParsePlaceholderComponents(root["male"]),
+                };
+                var currentBuild = GetGameBuildNumber();
+                if (configuredBuild != currentBuild)
+                {
+                    ReportClothingPlaceholdersDisabled($"gameBuild is {configuredBuild}, but the current game build is {currentBuild}");
+                    return;
+                }
+
+                clothingPlaceholders = parsed;
+            }
+            catch (Exception ex)
+            {
+                ReportClothingPlaceholdersDisabled(ex.Message);
+            }
+        }
+
+        private static void ReportClothingPlaceholdersDisabled(string reason)
+        {
+            Debug.WriteLine($"[vMenu] {ClothingPlaceholdersFile}: placeholder skipping disabled: {reason}");
+        }
+
+        private static JObject ParseClothingPlaceholderJson(string json)
+        {
+            // This version of Json.NET silently replaces duplicate properties when loading a JObject.
+            // Check the original token stream first so an invalid entry cannot be hidden by a later one.
+            using (var reader = new JsonTextReader(new StringReader(json)))
+            {
+                var objectProperties = new Stack<HashSet<string>>();
+                while (reader.Read())
+                {
+                    switch (reader.TokenType)
+                    {
+                        case JsonToken.StartObject:
+                            objectProperties.Push(new HashSet<string>(StringComparer.Ordinal));
+                            break;
+                        case JsonToken.EndObject:
+                            objectProperties.Pop();
+                            break;
+                        case JsonToken.PropertyName:
+                            if (!objectProperties.Peek().Add((string)reader.Value))
+                            {
+                                throw new JsonSerializationException($"'{reader.Path}': duplicate property '{reader.Value}'.");
+                            }
+                            break;
+                    }
+                }
+            }
+
+            return JObject.Parse(json);
+        }
+
+        private static JObject RequirePlaceholderObject(JToken value)
+        {
+            if (value is JObject result)
+            {
+                return result;
+            }
+
+            throw new JsonSerializationException($"'{value.Path}': expected an object.");
+        }
+
+        private static int ParsePlaceholderIndex(string value, string path)
+        {
+            if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+            {
+                throw new JsonSerializationException($"'{path}': expected a non-negative 32-bit integer, got '{value}'.");
+            }
+
+            return index;
+        }
+
+        private static int ParsePlaceholderInteger(JToken value, string path)
+        {
+            if (value == null || value.Type != JTokenType.Integer)
+            {
+                throw new JsonSerializationException($"'{path}': expected a non-negative integer.");
+            }
+
+            return ParsePlaceholderIndex(value.ToString(Formatting.None), path);
+        }
+
+        private static Dictionary<int, Dictionary<int, HashSet<int>>> ParsePlaceholderComponents(JToken value)
+        {
+            var components = new Dictionary<int, Dictionary<int, HashSet<int>>>();
+            // Gender maps can be omitted; an explicit null or another value type is invalid.
+            if (value == null)
+            {
+                return components;
+            }
+
+            foreach (var property in RequirePlaceholderObject(value).Properties())
+            {
+                var componentId = ParsePlaceholderIndex(property.Name, property.Path);
+                if (componentId > 11)
+                {
+                    throw new JsonSerializationException($"'{property.Path}': clothing component IDs must be between 0 and 11.");
+                }
+                if (components.ContainsKey(componentId))
+                {
+                    throw new JsonSerializationException($"'{property.Path}': duplicate component ID {componentId}.");
+                }
+
+                components.Add(componentId, ParsePlaceholderDrawables(property.Value));
+            }
+
+            return components;
+        }
+
+        private static Dictionary<int, HashSet<int>> ParsePlaceholderDrawables(JToken value)
+        {
+            var drawables = new Dictionary<int, HashSet<int>>();
+            foreach (var property in RequirePlaceholderObject(value).Properties())
+            {
+                var drawableIndex = ParsePlaceholderIndex(property.Name, property.Path);
+                if (drawables.ContainsKey(drawableIndex))
+                {
+                    throw new JsonSerializationException($"'{property.Path}': duplicate drawable index {drawableIndex}.");
+                }
+
+                drawables.Add(drawableIndex, ParsePlaceholderTextures(property.Value));
+            }
+
+            return drawables;
+        }
+
+        private static HashSet<int> ParsePlaceholderTextures(JToken value)
+        {
+            if (!(value is JArray array))
+            {
+                throw new JsonSerializationException($"'{value.Path}': expected an array of texture indices.");
+            }
+
+            var textures = new HashSet<int>();
+            foreach (var texture in array)
+            {
+                textures.Add(ParsePlaceholderInteger(texture, texture.Path));
+            }
+
+            return textures;
+        }
+
+        private static HashSet<int> GetPlaceholderTextures(int ped, int componentId, int drawableIndex)
+        {
+            LoadClothingPlaceholders();
+            var model = (uint)GetEntityModel(ped);
+            return clothingPlaceholders.TryGetValue(model, out var components)
+                && components.TryGetValue(componentId, out var drawables)
+                && drawables.TryGetValue(drawableIndex, out var textures)
+                    ? textures : null;
+        }
+
         private static int GetClothingComponentId(int clothingItemIndex)
         {
             // Face and hair are edited in other menus.
@@ -86,10 +274,12 @@ namespace vMenuClient.menus
 
             // Some drawables may accept texture zero despite reporting no textures. Verify it too.
             var textureCount = Math.Max(1, GetNumberOfPedTextureVariations(ped, componentId, drawableIndex));
+            var placeholderTextures = GetPlaceholderTextures(ped, componentId, drawableIndex);
             for (var attempt = 0; attempt < textureCount; attempt++)
             {
                 var candidate = WrapIndex(startTextureIndex + attempt, textureCount);
-                if (!IsPedComponentVariationValid(ped, componentId, drawableIndex, candidate))
+                if (placeholderTextures?.Contains(candidate) == true
+                    || !IsPedComponentVariationValid(ped, componentId, drawableIndex, candidate))
                 {
                     continue;
                 }
