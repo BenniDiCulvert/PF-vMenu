@@ -1310,14 +1310,14 @@ namespace vMenuClient.menus
             #endregion
 
             #region props
-            propsMenu.OnListIndexChange += (_menu, listItem, oldSelectionIndex, newSelectionIndex, realIndex) =>
+            propsMenu.OnListIndexChange += (_menu, listItem, oldSelectionIndex, newSelectionIndex, propItemIndex) =>
             {
-                var propIndex = realIndex;
-                if (realIndex == 3)
+                var propIndex = propItemIndex;
+                if (propItemIndex == 3)
                 {
                     propIndex = 6;
                 }
-                if (realIndex == 4)
+                if (propItemIndex == 4)
                 {
                     propIndex = 7;
                 }
@@ -1348,44 +1348,45 @@ namespace vMenuClient.menus
                 }
             };
 
-            propsMenu.OnListItemSelect += (sender, listItem, listIndex, realIndex) =>
+            propsMenu.OnListItemSelect += (sender, listItem, selectedDrawableListIndex, propItemIndex) =>
             {
-                var propIndex = realIndex;
-                if (realIndex == 3)
+                var propSlotId = propItemIndex;
+                if (propItemIndex == 3)
                 {
-                    propIndex = 6;
+                    propSlotId = 6;
                 }
-                if (realIndex == 4)
+                if (propItemIndex == 4)
                 {
-                    propIndex = 7;
+                    propSlotId = 7;
                 }
 
-                var textureIndex = GetPedPropTextureIndex(Game.PlayerPed.Handle, propIndex);
-                var newTextureIndex = GetNumberOfPedPropTextureVariations(Game.PlayerPed.Handle, propIndex, listIndex) - 1 < textureIndex + 1 ? 0 : textureIndex + 1;
-                if (textureIndex >= GetNumberOfPedPropDrawableVariations(Game.PlayerPed.Handle, propIndex))
+                var ped = Game.PlayerPed.Handle;
+                var drawableCount = GetNumberOfPedPropDrawableVariations(ped, propSlotId);
+                currentCharacter.PropVariations.props ??= new Dictionary<int, KeyValuePair<int, int>>();
+
+                // "No Prop" follows the actual drawables in the list, but is saved as drawable -1.
+                if (selectedDrawableListIndex >= drawableCount)
                 {
-                    SetPedPropIndex(Game.PlayerPed.Handle, propIndex, -1, -1, false);
-                    ClearPedProp(Game.PlayerPed.Handle, propIndex);
-                    currentCharacter.PropVariations.props ??= new Dictionary<int, KeyValuePair<int, int>>();
-                    currentCharacter.PropVariations.props[propIndex] = new KeyValuePair<int, int>(-1, -1);
-                    listItem.Description = $"Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.";
+                    SetPedPropIndex(ped, propSlotId, -1, -1, false);
+                    ClearPedProp(ped, propSlotId);
+                    currentCharacter.PropVariations.props[propSlotId] = new KeyValuePair<int, int>(-1, -1);
+                    listItem.Description = "Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.";
+                    return;
                 }
-                else
+
+                var drawableIndex = selectedDrawableListIndex;
+                var currentTextureIndex = GetPedPropTextureIndex(ped, propSlotId);
+                var textureCount = GetNumberOfPedPropTextureVariations(ped, propSlotId, drawableIndex);
+                var nextTextureIndex = currentTextureIndex + 1 < textureCount ? currentTextureIndex + 1 : 0;
+                SetPedPropIndex(ped, propSlotId, drawableIndex, nextTextureIndex, true);
+                currentCharacter.PropVariations.props[propSlotId] = new KeyValuePair<int, int>(drawableIndex, nextTextureIndex);
+                if (GetPedPropIndex(ped, propSlotId) == -1)
                 {
-                    SetPedPropIndex(Game.PlayerPed.Handle, propIndex, listIndex, newTextureIndex, true);
-                    currentCharacter.PropVariations.props ??= new Dictionary<int, KeyValuePair<int, int>>();
-                    currentCharacter.PropVariations.props[propIndex] = new KeyValuePair<int, int>(listIndex, newTextureIndex);
-                    if (GetPedPropIndex(Game.PlayerPed.Handle, propIndex) == -1)
-                    {
-                        listItem.Description = $"Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.";
-                    }
-                    else
-                    {
-                        var maxPropTextures = GetNumberOfPedPropTextureVariations(Game.PlayerPed.Handle, propIndex, listIndex);
-                        listItem.Description = $"Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures. Currently selected texture: #{newTextureIndex + 1} (of {maxPropTextures}).";
-                    }
+                    listItem.Description = "Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.";
+                    return;
                 }
-                //propsMenu.UpdateScaleform();
+
+                listItem.Description = $"Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures. Currently selected texture: #{nextTextureIndex + 1} (of {textureCount}).";
             };
             #endregion
 
