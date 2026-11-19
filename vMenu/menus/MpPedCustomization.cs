@@ -53,6 +53,190 @@ namespace vMenuClient.menus
             {8, 15},
             {11, 15},
         };
+
+        private static int GetClothingComponentId(int clothingItemIndex)
+        {
+            // Face and hair are edited in other menus.
+            return clothingItemIndex == 0 ? 1 : clothingItemIndex + 2;
+        }
+
+        private static int GetPropSlotId(int propItemIndex)
+        {
+            return propItemIndex < 3 ? propItemIndex : propItemIndex + 3;
+        }
+
+        private static int WrapIndex(int index, int count)
+        {
+            return (index % count + count) % count;
+        }
+
+        private static int GetSelectionStep(int oldIndex, int newIndex, int count)
+        {
+            return count <= 1 || newIndex == WrapIndex(oldIndex + 1, count) ? 1 : -1;
+        }
+
+        // Use bounded loops rather than yield iterators: their generated thread-ID access is rejected by FiveM.
+        // Applies the first accepted texture, or restores the previous variation on failure.
+        private static bool TryApplyClothingTexture(int ped, int componentId, int drawableIndex, int startTextureIndex, out int textureIndex)
+        {
+            textureIndex = -1;
+            var previousDrawableIndex = GetPedDrawableVariation(ped, componentId);
+            var previousTextureIndex = GetPedTextureVariation(ped, componentId);
+            var previousPalette = GetPedPaletteVariation(ped, componentId);
+
+            // Some drawables may accept texture zero despite reporting no textures. Verify it too.
+            var textureCount = Math.Max(1, GetNumberOfPedTextureVariations(ped, componentId, drawableIndex));
+            for (var attempt = 0; attempt < textureCount; attempt++)
+            {
+                var candidate = WrapIndex(startTextureIndex + attempt, textureCount);
+                if (!IsPedComponentVariationValid(ped, componentId, drawableIndex, candidate))
+                {
+                    continue;
+                }
+
+                SetPedComponentVariation(ped, componentId, drawableIndex, candidate, 0);
+                if (GetPedDrawableVariation(ped, componentId) == drawableIndex && GetPedTextureVariation(ped, componentId) == candidate)
+                {
+                    textureIndex = candidate;
+                    return true;
+                }
+            }
+
+            RestoreClothingVariation(ped, componentId, previousDrawableIndex, previousTextureIndex, previousPalette);
+            return false;
+        }
+
+        private static void RestoreClothingVariation(int ped, int componentId, int drawableIndex, int textureIndex, int palette)
+        {
+            if (GetPedDrawableVariation(ped, componentId) == drawableIndex
+                && GetPedTextureVariation(ped, componentId) == textureIndex
+                && GetPedPaletteVariation(ped, componentId) == palette)
+            {
+                return;
+            }
+
+            SetPedComponentVariation(ped, componentId, drawableIndex, textureIndex, palette);
+        }
+
+        private static void RestorePropVariation(int ped, int propSlotId, int drawableIndex, int textureIndex)
+        {
+            if (GetPedPropIndex(ped, propSlotId) == drawableIndex
+                && (drawableIndex == -1 || GetPedPropTextureIndex(ped, propSlotId) == textureIndex))
+            {
+                return;
+            }
+
+            if (drawableIndex == -1)
+            {
+                ClearPedProp(ped, propSlotId);
+                return;
+            }
+
+            SetPedPropIndex(ped, propSlotId, drawableIndex, textureIndex, true);
+        }
+
+        // Props have no component-validity native, so apply and read back. Drawable -1 means "No Prop".
+        // Failed attempts restore the previously equipped prop (or its absence).
+        private static bool TryApplyPropTexture(int ped, int propSlotId, int drawableIndex, int startTextureIndex, out int textureIndex)
+        {
+            textureIndex = -1;
+            var previousDrawableIndex = GetPedPropIndex(ped, propSlotId);
+            var previousTextureIndex = GetPedPropTextureIndex(ped, propSlotId);
+
+            if (drawableIndex == -1)
+            {
+                ClearPedProp(ped, propSlotId);
+                if (GetPedPropIndex(ped, propSlotId) == -1)
+                {
+                    return true;
+                }
+
+                RestorePropVariation(ped, propSlotId, previousDrawableIndex, previousTextureIndex);
+                return false;
+            }
+
+            // As with clothing, a reported count of zero permits one verified attempt at texture zero.
+            var textureCount = Math.Max(1, GetNumberOfPedPropTextureVariations(ped, propSlotId, drawableIndex));
+            for (var attempt = 0; attempt < textureCount; attempt++)
+            {
+                var candidate = WrapIndex(startTextureIndex + attempt, textureCount);
+                SetPedPropIndex(ped, propSlotId, drawableIndex, candidate, true);
+                if (GetPedPropIndex(ped, propSlotId) == drawableIndex && GetPedPropTextureIndex(ped, propSlotId) == candidate)
+                {
+                    textureIndex = candidate;
+                    return true;
+                }
+            }
+
+            RestorePropVariation(ped, propSlotId, previousDrawableIndex, previousTextureIndex);
+            return false;
+        }
+
+        private static bool TryApplyClothingDrawable(int ped, int componentId, int startDrawableIndex, int step, out int drawableIndex, out int textureIndex)
+        {
+            drawableIndex = -1;
+            textureIndex = -1;
+            var drawableCount = GetNumberOfPedDrawableVariations(ped, componentId);
+            for (var attempt = 0; attempt < drawableCount; attempt++)
+            {
+                var candidate = WrapIndex(startDrawableIndex + attempt * step, drawableCount);
+                if (TryApplyClothingTexture(ped, componentId, candidate, 0, out textureIndex))
+                {
+                    drawableIndex = candidate;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool TryApplyPropDrawable(int ped, int propSlotId, int startDrawableListIndex, int step, out int drawableIndex, out int textureIndex)
+        {
+            drawableIndex = -1;
+            textureIndex = -1;
+            var drawableCount = GetNumberOfPedPropDrawableVariations(ped, propSlotId);
+            // The extra list entry is "No Prop", represented by drawable -1 in native calls and saves.
+            var listCount = drawableCount + 1;
+            for (var attempt = 0; attempt < listCount; attempt++)
+            {
+                var candidate = WrapIndex(startDrawableListIndex + attempt * step, listCount);
+                var candidateDrawableIndex = candidate == drawableCount ? -1 : candidate;
+                if (TryApplyPropTexture(ped, propSlotId, candidateDrawableIndex, 0, out textureIndex))
+                {
+                    drawableIndex = candidateDrawableIndex;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // Only call these after successfully applying the selection.
+        private void UpdateClothingSelection(int ped, MenuListItem listItem, int componentId, int drawableIndex, int textureIndex)
+        {
+            currentCharacter.DrawableVariations.clothes ??= new Dictionary<int, KeyValuePair<int, int>>();
+            currentCharacter.DrawableVariations.clothes[componentId] = new KeyValuePair<int, int>(drawableIndex, textureIndex);
+            listItem.ListIndex = drawableIndex;
+            var textureCount = GetNumberOfPedTextureVariations(ped, componentId, drawableIndex);
+            listItem.Description = $"Select an item using the arrow keys and press ~o~enter~s~ to cycle through all available textures. Currently selected texture: #{textureIndex + 1} (of {textureCount}).";
+        }
+
+        private void UpdatePropSelection(int ped, MenuListItem listItem, int propSlotId, int drawableIndex, int textureIndex)
+        {
+            currentCharacter.PropVariations.props ??= new Dictionary<int, KeyValuePair<int, int>>();
+            currentCharacter.PropVariations.props[propSlotId] = new KeyValuePair<int, int>(drawableIndex, textureIndex);
+            listItem.Description = "Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.";
+            if (drawableIndex == -1)
+            {
+                listItem.ListIndex = GetNumberOfPedPropDrawableVariations(ped, propSlotId);
+                return;
+            }
+
+            listItem.ListIndex = drawableIndex;
+            var textureCount = GetNumberOfPedPropTextureVariations(ped, propSlotId, drawableIndex);
+            listItem.Description += $" Currently selected texture: #{textureIndex + 1} (of {textureCount}).";
+        }
+
         /// <summary>
         /// Makes or updates the character creator menu. Also has an option to load data from the <see cref="currentCharacter"/> data, to allow for editing an existing ped.
         /// </summary>
@@ -1270,123 +1454,64 @@ namespace vMenuClient.menus
             #endregion
 
             #region clothes
-            clothesMenu.OnListIndexChange += (_menu, listItem, oldSelectionIndex, newSelectionIndex, realIndex) =>
+            clothesMenu.OnListIndexChange += (_menu, listItem, oldSelectionIndex, newSelectionIndex, clothingItemIndex) =>
             {
-                var componentIndex = realIndex + 1;
-                if (realIndex > 0)
+                var ped = Game.PlayerPed.Handle;
+                var componentId = GetClothingComponentId(clothingItemIndex);
+                var drawableCount = GetNumberOfPedDrawableVariations(ped, componentId);
+                var step = GetSelectionStep(oldSelectionIndex, newSelectionIndex, drawableCount);
+                if (!TryApplyClothingDrawable(ped, componentId, newSelectionIndex, step, out var drawableIndex, out var textureIndex))
                 {
-                    componentIndex += 1;
+                    listItem.ListIndex = oldSelectionIndex;
+                    return;
                 }
 
-                var textureIndex = GetPedTextureVariation(Game.PlayerPed.Handle, componentIndex);
-                var newTextureIndex = 0;
-                SetPedComponentVariation(Game.PlayerPed.Handle, componentIndex, newSelectionIndex, newTextureIndex, 0);
-                currentCharacter.DrawableVariations.clothes ??= new Dictionary<int, KeyValuePair<int, int>>();
-
-                var maxTextures = GetNumberOfPedTextureVariations(Game.PlayerPed.Handle, componentIndex, newSelectionIndex);
-
-                currentCharacter.DrawableVariations.clothes[componentIndex] = new KeyValuePair<int, int>(newSelectionIndex, newTextureIndex);
-                listItem.Description = $"Select an item using the arrow keys and press ~o~enter~s~ to cycle through all available textures. Currently selected texture: #{newTextureIndex + 1} (of {maxTextures}).";
+                UpdateClothingSelection(ped, listItem, componentId, drawableIndex, textureIndex);
             };
 
-            clothesMenu.OnListItemSelect += (sender, listItem, listIndex, realIndex) =>
+            clothesMenu.OnListItemSelect += (sender, listItem, drawableIndex, clothingItemIndex) =>
             {
-                var componentIndex = realIndex + 1; // skip face options as that fucks up with inheritance faces
-                if (realIndex > 0) // skip hair features as that is done in the appeareance menu
+                var ped = Game.PlayerPed.Handle;
+                var componentId = GetClothingComponentId(clothingItemIndex);
+                var startTextureIndex = GetPedTextureVariation(ped, componentId) + 1;
+                if (!TryApplyClothingTexture(ped, componentId, drawableIndex, startTextureIndex, out var textureIndex))
                 {
-                    componentIndex += 1;
+                    return;
                 }
 
-                var textureIndex = GetPedTextureVariation(Game.PlayerPed.Handle, componentIndex);
-                var newTextureIndex = GetNumberOfPedTextureVariations(Game.PlayerPed.Handle, componentIndex, listIndex) - 1 < textureIndex + 1 ? 0 : textureIndex + 1;
-                SetPedComponentVariation(Game.PlayerPed.Handle, componentIndex, listIndex, newTextureIndex, 0);
-                currentCharacter.DrawableVariations.clothes ??= new Dictionary<int, KeyValuePair<int, int>>();
-
-                var maxTextures = GetNumberOfPedTextureVariations(Game.PlayerPed.Handle, componentIndex, listIndex);
-
-                currentCharacter.DrawableVariations.clothes[componentIndex] = new KeyValuePair<int, int>(listIndex, newTextureIndex);
-                listItem.Description = $"Select an item using the arrow keys and press ~o~enter~s~ to cycle through all available textures. Currently selected texture: #{newTextureIndex + 1} (of {maxTextures}).";
+                UpdateClothingSelection(ped, listItem, componentId, drawableIndex, textureIndex);
             };
             #endregion
 
             #region props
             propsMenu.OnListIndexChange += (_menu, listItem, oldSelectionIndex, newSelectionIndex, propItemIndex) =>
             {
-                var propIndex = propItemIndex;
-                if (propItemIndex == 3)
+                var ped = Game.PlayerPed.Handle;
+                var propSlotId = GetPropSlotId(propItemIndex);
+                var drawableCount = GetNumberOfPedPropDrawableVariations(ped, propSlotId);
+                var step = GetSelectionStep(oldSelectionIndex, newSelectionIndex, drawableCount + 1);
+                if (!TryApplyPropDrawable(ped, propSlotId, newSelectionIndex, step, out var drawableIndex, out var textureIndex))
                 {
-                    propIndex = 6;
-                }
-                if (propItemIndex == 4)
-                {
-                    propIndex = 7;
+                    listItem.ListIndex = oldSelectionIndex;
+                    return;
                 }
 
-                var textureIndex = 0;
-                if (newSelectionIndex >= GetNumberOfPedPropDrawableVariations(Game.PlayerPed.Handle, propIndex))
-                {
-                    SetPedPropIndex(Game.PlayerPed.Handle, propIndex, -1, -1, false);
-                    ClearPedProp(Game.PlayerPed.Handle, propIndex);
-                    currentCharacter.PropVariations.props ??= new Dictionary<int, KeyValuePair<int, int>>();
-                    currentCharacter.PropVariations.props[propIndex] = new KeyValuePair<int, int>(-1, -1);
-                    listItem.Description = $"Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.";
-                }
-                else
-                {
-                    SetPedPropIndex(Game.PlayerPed.Handle, propIndex, newSelectionIndex, textureIndex, true);
-                    currentCharacter.PropVariations.props ??= new Dictionary<int, KeyValuePair<int, int>>();
-                    currentCharacter.PropVariations.props[propIndex] = new KeyValuePair<int, int>(newSelectionIndex, textureIndex);
-                    if (GetPedPropIndex(Game.PlayerPed.Handle, propIndex) == -1)
-                    {
-                        listItem.Description = $"Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.";
-                    }
-                    else
-                    {
-                        var maxPropTextures = GetNumberOfPedPropTextureVariations(Game.PlayerPed.Handle, propIndex, newSelectionIndex);
-                        listItem.Description = $"Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures. Currently selected texture: #{textureIndex + 1} (of {maxPropTextures}).";
-                    }
-                }
+                UpdatePropSelection(ped, listItem, propSlotId, drawableIndex, textureIndex);
             };
 
             propsMenu.OnListItemSelect += (sender, listItem, selectedDrawableListIndex, propItemIndex) =>
             {
-                var propSlotId = propItemIndex;
-                if (propItemIndex == 3)
-                {
-                    propSlotId = 6;
-                }
-                if (propItemIndex == 4)
-                {
-                    propSlotId = 7;
-                }
-
                 var ped = Game.PlayerPed.Handle;
+                var propSlotId = GetPropSlotId(propItemIndex);
                 var drawableCount = GetNumberOfPedPropDrawableVariations(ped, propSlotId);
-                currentCharacter.PropVariations.props ??= new Dictionary<int, KeyValuePair<int, int>>();
-
-                // "No Prop" follows the actual drawables in the list, but is saved as drawable -1.
-                if (selectedDrawableListIndex >= drawableCount)
+                var drawableIndex = selectedDrawableListIndex >= drawableCount ? -1 : selectedDrawableListIndex;
+                var startTextureIndex = drawableIndex == -1 ? 0 : GetPedPropTextureIndex(ped, propSlotId) + 1;
+                if (!TryApplyPropTexture(ped, propSlotId, drawableIndex, startTextureIndex, out var textureIndex))
                 {
-                    SetPedPropIndex(ped, propSlotId, -1, -1, false);
-                    ClearPedProp(ped, propSlotId);
-                    currentCharacter.PropVariations.props[propSlotId] = new KeyValuePair<int, int>(-1, -1);
-                    listItem.Description = "Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.";
                     return;
                 }
 
-                var drawableIndex = selectedDrawableListIndex;
-                var currentTextureIndex = GetPedPropTextureIndex(ped, propSlotId);
-                var textureCount = GetNumberOfPedPropTextureVariations(ped, propSlotId, drawableIndex);
-                var nextTextureIndex = currentTextureIndex + 1 < textureCount ? currentTextureIndex + 1 : 0;
-                SetPedPropIndex(ped, propSlotId, drawableIndex, nextTextureIndex, true);
-                currentCharacter.PropVariations.props[propSlotId] = new KeyValuePair<int, int>(drawableIndex, nextTextureIndex);
-                if (GetPedPropIndex(ped, propSlotId) == -1)
-                {
-                    listItem.Description = "Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.";
-                    return;
-                }
-
-                listItem.Description = $"Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures. Currently selected texture: #{nextTextureIndex + 1} (of {textureCount}).";
+                UpdatePropSelection(ped, listItem, propSlotId, drawableIndex, textureIndex);
             };
             #endregion
 
