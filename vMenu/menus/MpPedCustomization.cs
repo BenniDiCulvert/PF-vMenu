@@ -58,6 +58,8 @@ namespace vMenuClient.menus
         };
 
         private const string ClothingPlaceholdersFile = "config/clothing-placeholders.json";
+        private const string ClothingTextureHint = "Select an item using the arrow keys and press ~o~enter~s~ to cycle forward or ~o~F~s~ to cycle backward through all available textures.";
+        private const string PropTextureHint = "Select a prop using the arrow keys and press ~o~enter~s~ to cycle forward or ~o~F~s~ to cycle backward through all available textures.";
         private static bool clothingPlaceholdersLoaded;
         private static Dictionary<uint, Dictionary<int, Dictionary<int, HashSet<int>>>> clothingPlaceholders = new();
 
@@ -265,7 +267,7 @@ namespace vMenuClient.menus
 
         // Use bounded loops rather than yield iterators: their generated thread-ID access is rejected by FiveM.
         // Applies the first accepted texture, or restores the previous variation on failure.
-        private static bool TryApplyClothingTexture(int ped, int componentId, int drawableIndex, int startTextureIndex, out int textureIndex)
+        private static bool TryApplyClothingTexture(int ped, int componentId, int drawableIndex, int startTextureIndex, int step, out int textureIndex)
         {
             textureIndex = -1;
             var previousDrawableIndex = GetPedDrawableVariation(ped, componentId);
@@ -277,7 +279,7 @@ namespace vMenuClient.menus
             var placeholderTextures = GetPlaceholderTextures(ped, componentId, drawableIndex);
             for (var attempt = 0; attempt < textureCount; attempt++)
             {
-                var candidate = WrapIndex(startTextureIndex + attempt, textureCount);
+                var candidate = WrapIndex(startTextureIndex + attempt * step, textureCount);
                 if (placeholderTextures?.Contains(candidate) == true
                     || !IsPedComponentVariationValid(ped, componentId, drawableIndex, candidate))
                 {
@@ -327,7 +329,7 @@ namespace vMenuClient.menus
 
         // Props have no component-validity native, so apply and read back. Drawable -1 means "No Prop".
         // Failed attempts restore the previously equipped prop (or its absence).
-        private static bool TryApplyPropTexture(int ped, int propSlotId, int drawableIndex, int startTextureIndex, out int textureIndex)
+        private static bool TryApplyPropTexture(int ped, int propSlotId, int drawableIndex, int startTextureIndex, int step, out int textureIndex)
         {
             textureIndex = -1;
             var previousDrawableIndex = GetPedPropIndex(ped, propSlotId);
@@ -349,7 +351,7 @@ namespace vMenuClient.menus
             var textureCount = Math.Max(1, GetNumberOfPedPropTextureVariations(ped, propSlotId, drawableIndex));
             for (var attempt = 0; attempt < textureCount; attempt++)
             {
-                var candidate = WrapIndex(startTextureIndex + attempt, textureCount);
+                var candidate = WrapIndex(startTextureIndex + attempt * step, textureCount);
                 SetPedPropIndex(ped, propSlotId, drawableIndex, candidate, true);
                 if (GetPedPropIndex(ped, propSlotId) == drawableIndex && GetPedPropTextureIndex(ped, propSlotId) == candidate)
                 {
@@ -370,7 +372,7 @@ namespace vMenuClient.menus
             for (var attempt = 0; attempt < drawableCount; attempt++)
             {
                 var candidate = WrapIndex(startDrawableIndex + attempt * step, drawableCount);
-                if (TryApplyClothingTexture(ped, componentId, candidate, 0, out textureIndex))
+                if (TryApplyClothingTexture(ped, componentId, candidate, 0, 1, out textureIndex))
                 {
                     drawableIndex = candidate;
                     return true;
@@ -391,7 +393,7 @@ namespace vMenuClient.menus
             {
                 var candidate = WrapIndex(startDrawableListIndex + attempt * step, listCount);
                 var candidateDrawableIndex = candidate == drawableCount ? -1 : candidate;
-                if (TryApplyPropTexture(ped, propSlotId, candidateDrawableIndex, 0, out textureIndex))
+                if (TryApplyPropTexture(ped, propSlotId, candidateDrawableIndex, 0, 1, out textureIndex))
                 {
                     drawableIndex = candidateDrawableIndex;
                     return true;
@@ -408,14 +410,14 @@ namespace vMenuClient.menus
             currentCharacter.DrawableVariations.clothes[componentId] = new KeyValuePair<int, int>(drawableIndex, textureIndex);
             listItem.ListIndex = drawableIndex;
             var textureCount = GetNumberOfPedTextureVariations(ped, componentId, drawableIndex);
-            listItem.Description = $"Select an item using the arrow keys and press ~o~enter~s~ to cycle through all available textures. Currently selected texture: #{textureIndex + 1} (of {textureCount}).";
+            listItem.Description = $"{ClothingTextureHint} Currently selected texture: #{textureIndex + 1} (of {textureCount}).";
         }
 
         private void UpdatePropSelection(int ped, MenuListItem listItem, int propSlotId, int drawableIndex, int textureIndex)
         {
             currentCharacter.PropVariations.props ??= new Dictionary<int, KeyValuePair<int, int>>();
             currentCharacter.PropVariations.props[propSlotId] = new KeyValuePair<int, int>(drawableIndex, textureIndex);
-            listItem.Description = "Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.";
+            listItem.Description = PropTextureHint;
             if (drawableIndex == -1)
             {
                 listItem.ListIndex = GetNumberOfPedPropDrawableVariations(ped, propSlotId);
@@ -425,6 +427,37 @@ namespace vMenuClient.menus
             listItem.ListIndex = drawableIndex;
             var textureCount = GetNumberOfPedPropTextureVariations(ped, propSlotId, drawableIndex);
             listItem.Description += $" Currently selected texture: #{textureIndex + 1} (of {textureCount}).";
+        }
+
+        // Step to the next usable texture in the given direction. Enter/A steps forward, Enter/F steps backward.
+        private void StepClothingTexture(MenuListItem listItem, int clothingItemIndex, int direction)
+        {
+            var ped = Game.PlayerPed.Handle;
+            var componentId = GetClothingComponentId(clothingItemIndex);
+            var drawableIndex = listItem.ListIndex;
+            var startTextureIndex = GetPedTextureVariation(ped, componentId) + direction;
+            if (!TryApplyClothingTexture(ped, componentId, drawableIndex, startTextureIndex, direction, out var textureIndex))
+            {
+                return;
+            }
+
+            UpdateClothingSelection(ped, listItem, componentId, drawableIndex, textureIndex);
+        }
+
+        private void StepPropTexture(MenuListItem listItem, int propItemIndex, int direction)
+        {
+            var ped = Game.PlayerPed.Handle;
+            var propSlotId = GetPropSlotId(propItemIndex);
+            var drawableCount = GetNumberOfPedPropDrawableVariations(ped, propSlotId);
+            // "No Prop" has no textures; both directions keep it cleared and persist the "No Prop" state.
+            var drawableIndex = listItem.ListIndex >= drawableCount ? -1 : listItem.ListIndex;
+            var startTextureIndex = drawableIndex == -1 ? 0 : GetPedPropTextureIndex(ped, propSlotId) + direction;
+            if (!TryApplyPropTexture(ped, propSlotId, drawableIndex, startTextureIndex, direction, out var textureIndex))
+            {
+                return;
+            }
+
+            UpdatePropSelection(ped, listItem, propSlotId, drawableIndex, textureIndex);
         }
 
         /// <summary>
@@ -895,7 +928,7 @@ namespace vMenuClient.menus
 
                     var maxTextures = GetNumberOfPedTextureVariations(Game.PlayerPed.Handle, i, currentVariationIndex);
 
-                    var listItem = new MenuListItem(clothingCategoryNames[i], items, currentVariationIndex, $"Select a drawable using the arrow keys and press ~o~enter~s~ to cycle through all available textures. Currently selected texture: #{currentVariationTextureIndex + 1} (of {maxTextures}).");
+                    var listItem = new MenuListItem(clothingCategoryNames[i], items, currentVariationIndex, $"{ClothingTextureHint} Currently selected texture: #{currentVariationTextureIndex + 1} (of {maxTextures}).");
                     clothesMenu.AddMenuItem(listItem);
                 }
             }
@@ -925,12 +958,12 @@ namespace vMenuClient.menus
                 if (GetPedPropIndex(Game.PlayerPed.Handle, propId) != -1)
                 {
                     var maxPropTextures = GetNumberOfPedPropTextureVariations(Game.PlayerPed.Handle, propId, currentProp);
-                    var propListItem = new MenuListItem($"{propNames[x]}", propsList, currentProp, $"Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures. Currently selected texture: #{currentPropTexture + 1} (of {maxPropTextures}).");
+                    var propListItem = new MenuListItem($"{propNames[x]}", propsList, currentProp, $"{PropTextureHint} Currently selected texture: #{currentPropTexture + 1} (of {maxPropTextures}).");
                     propsMenu.AddMenuItem(propListItem);
                 }
                 else
                 {
-                    var propListItem = new MenuListItem($"{propNames[x]}", propsList, currentProp, "Select a prop using the arrow keys and press ~o~enter~s~ to cycle through all available textures.");
+                    var propListItem = new MenuListItem($"{propNames[x]}", propsList, currentProp, PropTextureHint);
                     propsMenu.AddMenuItem(propListItem);
                 }
 
@@ -1209,6 +1242,12 @@ namespace vMenuClient.menus
             tattoosMenu.InstructionalButtons.Add(Control.ParachuteBrakeLeft, "Turn Camera Left");
             clothesMenu.InstructionalButtons.Add(Control.ParachuteBrakeLeft, "Turn Camera Left");
             propsMenu.InstructionalButtons.Add(Control.ParachuteBrakeLeft, "Turn Camera Left");
+
+            // Textures are cycled with select/Enter forward and INPUT_ENTER backward.
+            clothesMenu.InstructionalButtons[Control.FrontendAccept] = "Next Texture";
+            clothesMenu.InstructionalButtons.Add(Control.Enter, "Previous Texture");
+            propsMenu.InstructionalButtons[Control.FrontendAccept] = "Next Texture";
+            propsMenu.InstructionalButtons.Add(Control.Enter, "Previous Texture");
 
 
             var inheritanceButton = new MenuItem("Character Inheritance", "Character inheritance options.");
@@ -1661,16 +1700,21 @@ namespace vMenuClient.menus
 
             clothesMenu.OnListItemSelect += (sender, listItem, drawableIndex, clothingItemIndex) =>
             {
-                var ped = Game.PlayerPed.Handle;
-                var componentId = GetClothingComponentId(clothingItemIndex);
-                var startTextureIndex = GetPedTextureVariation(ped, componentId) + 1;
-                if (!TryApplyClothingTexture(ped, componentId, drawableIndex, startTextureIndex, out var textureIndex))
-                {
-                    return;
-                }
-
-                UpdateClothingSelection(ped, listItem, componentId, drawableIndex, textureIndex);
+                StepClothingTexture(listItem, clothingItemIndex, 1);
             };
+
+            // INPUT_ENTER (F / Y) steps textures backwards; INPUT_FRONTEND_ACCEPT (Enter / A) selects and steps forwards.
+            clothesMenu.ButtonPressHandlers.Add(new Menu.ButtonPressHandler(
+                Control.Enter,
+                Menu.ControlPressCheckType.JUST_RELEASED,
+                (currentMenu, _control) =>
+                {
+                    if (currentMenu.GetMenuItems().ElementAtOrDefault(currentMenu.CurrentIndex) is MenuListItem listItem)
+                    {
+                        StepClothingTexture(listItem, currentMenu.CurrentIndex, -1);
+                    }
+                },
+                true));
             #endregion
 
             #region props
@@ -1691,18 +1735,21 @@ namespace vMenuClient.menus
 
             propsMenu.OnListItemSelect += (sender, listItem, selectedDrawableListIndex, propItemIndex) =>
             {
-                var ped = Game.PlayerPed.Handle;
-                var propSlotId = GetPropSlotId(propItemIndex);
-                var drawableCount = GetNumberOfPedPropDrawableVariations(ped, propSlotId);
-                var drawableIndex = selectedDrawableListIndex >= drawableCount ? -1 : selectedDrawableListIndex;
-                var startTextureIndex = drawableIndex == -1 ? 0 : GetPedPropTextureIndex(ped, propSlotId) + 1;
-                if (!TryApplyPropTexture(ped, propSlotId, drawableIndex, startTextureIndex, out var textureIndex))
-                {
-                    return;
-                }
-
-                UpdatePropSelection(ped, listItem, propSlotId, drawableIndex, textureIndex);
+                StepPropTexture(listItem, propItemIndex, 1);
             };
+
+            // INPUT_ENTER (F / Y) steps textures backwards; INPUT_FRONTEND_ACCEPT (Enter / A) selects and steps forwards.
+            propsMenu.ButtonPressHandlers.Add(new Menu.ButtonPressHandler(
+                Control.Enter,
+                Menu.ControlPressCheckType.JUST_RELEASED,
+                (currentMenu, _control) =>
+                {
+                    if (currentMenu.GetMenuItems().ElementAtOrDefault(currentMenu.CurrentIndex) is MenuListItem listItem)
+                    {
+                        StepPropTexture(listItem, currentMenu.CurrentIndex, -1);
+                    }
+                },
+                true));
             #endregion
 
             #region face shape data
