@@ -163,7 +163,7 @@ namespace vMenuClient.menus
                 var nameFilter = new MenuItem("~b~Filter By Name~s~", "Filter vehicles by (model) name or reset the filter.").ToWrapped();
                 nameFilter.Selected += async (_s, _args) =>
                 {
-                    var input = await GetUserInput("Enter filter text. Leave empty to reset the filter", 20);
+                    var input = await GetUserInput("Enter filter text. Leave empty to reset the filter", filter.Name, 20);
                     if (input == null)
                         return;
 
