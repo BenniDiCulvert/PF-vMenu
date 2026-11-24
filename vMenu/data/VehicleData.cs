@@ -5,6 +5,7 @@ using System.Linq;
 using CitizenFX.Core;
 
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 using static CitizenFX.Core.Native.API;
 using static vMenuShared.PermissionsManager;
@@ -356,6 +357,10 @@ namespace vMenuClient.data
             public string name = "";
             public List<string> vehicles = new List<string>();
         }
+        public class VehicleOverrideJson
+        {
+            public string name;
+        }
         public class VehicleInfoJson
         {
             public List<string> addons = new List<string>();
@@ -363,6 +368,7 @@ namespace vMenuClient.data
             public List<string> hidden = new List<string>();
             public List<string> sporty = new List<string>();
             public List<CustomVehicleClassJson> customClasses = new List<CustomVehicleClassJson>();
+            public JToken overrides;
         }
 
         private static HashSet<string> GetVehicleInfoSet(string listName, List<string> vehicles)
@@ -390,6 +396,24 @@ namespace vMenuClient.data
             VehicleBlacklist = GetVehicleInfoSet("blacklisted", info.blacklisted);
             VehicleDisablelist = GetVehicleInfoSet("hidden", info.hidden);
             SportyVehicles = GetVehicleInfoSet("sporty", info.sporty);
+
+            vehicleOverrides.Clear();
+            // Lua may encode empty tables as either {} or [], so only deserialize objects.
+            if (info.overrides is JObject overrides)
+            {
+                foreach (var entry in overrides)
+                {
+                    if (!string.IsNullOrWhiteSpace(entry.Key) && entry.Value is JObject vehicleOverride)
+                        vehicleOverrides[entry.Key] = vehicleOverride.ToObject<VehicleOverrideJson>();
+                }
+            }
+
+            // Other resources can request vehicle information before the configuration has arrived.
+            if (allVehicles != null)
+            {
+                foreach (var vehicle in allVehicles.Values)
+                    vehicle.UpdateName();
+            }
 
             var customClasses = info.customClasses;
             HashSet<string> seenClassNames = new HashSet<string>();
@@ -432,6 +456,9 @@ namespace vMenuClient.data
         public static HashSet<string> SportyVehicles { get; private set; } = null;
         public static List<CustomVehicleClass> CustomVehicleClasses { get; private set; } =
             new List<CustomVehicleClass>();
+
+        private static readonly Dictionary<string, VehicleOverrideJson> vehicleOverrides =
+            new Dictionary<string, VehicleOverrideJson>(StringComparer.OrdinalIgnoreCase);
 
         private static List<bool> allowedClasses;
         public static List<bool> AllowedClasses
@@ -520,6 +547,13 @@ namespace vMenuClient.data
         {
             public static string GetName(uint hash, string shortname, out bool hasProperName)
             {
+                if (vehicleOverrides.TryGetValue(shortname, out var vehicleOverride) &&
+                    !string.IsNullOrWhiteSpace(vehicleOverride.name))
+                {
+                    hasProperName = true;
+                    return vehicleOverride.name;
+                }
+
                 string displayname = GetDisplayNameFromVehicleModel(hash);
                 if (string.IsNullOrWhiteSpace(displayname) || displayname == "CARNOTFOUND")
                 {
@@ -557,6 +591,11 @@ namespace vMenuClient.data
                 Shortname = shortname.ToLower();
                 Hash = (uint)GetHashKey(shortname);
 
+                UpdateName();
+            }
+
+            internal void UpdateName()
+            {
                 Name = GetName(Hash, Shortname, out var hasProperName);
                 HasProperName = hasProperName;
                 LowerAsciiName = ToLowerAscii(Name);
@@ -565,9 +604,9 @@ namespace vMenuClient.data
             public uint Hash { get; }
             public string ShortnameCaseSensitive { get; }
             public string Shortname { get; }
-            public string Name { get; }
-            public string LowerAsciiName { get; }
-            public bool HasProperName { get; }
+            public string Name { get; private set; }
+            public string LowerAsciiName { get; private set; }
+            public bool HasProperName { get; private set; }
             public string Manufacturer => GetManufacturer(Hash);
             public int Class => GetVehicleClassFromName(Hash);
             public string ClassName => GetLabelText($"VEH_CLASS_{Class}");
