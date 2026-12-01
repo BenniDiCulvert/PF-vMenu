@@ -829,7 +829,7 @@ namespace vMenuServer
         public void SetServerWeather(TimeWeatherCommon.WeatherState serverWeather)
         {
             var json = JsonConvert.SerializeObject(serverWeather);
-            SetConvarReplicated(Setting.vmenu_server_weather_state.ToString(), json);
+            SetConvarReplicated(Setting.vmenu_internal_server_weather_state.ToString(), json);
         }
 
 

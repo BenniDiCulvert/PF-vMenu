@@ -219,7 +219,7 @@ namespace vMenuShared
             if (!GetSettingsBool(Setting.vmenu_enable_time_weather_sync))
                 return new WeatherState();
 
-            var json = GetSettingsString(Setting.vmenu_server_weather_state, "{}");
+            var json = GetSettingsString(Setting.vmenu_internal_server_weather_state, "{}");
             if (string.IsNullOrEmpty(json))
                 return new WeatherState();
 
