@@ -735,6 +735,8 @@ namespace vMenuServer
         #endregion
 
         #region Manage weather and time changes.
+        private string lastServerWeatherSelectionJson;
+
         private void FixInvalidTimeSelection(TimeWeatherCommon.TimeState timeState)
         {
             var rand = new Random();
@@ -778,6 +780,9 @@ namespace vMenuServer
 
         private void FixInvalidWeatherSelection(TimeWeatherCommon.ServerWeatherSelection weatherSelection)
         {
+            weatherSelection.Static = weatherSelection.Static ?? new TimeWeatherCommon.WeatherState();
+            weatherSelection.Dynamic = weatherSelection.Dynamic ?? new TimeWeatherCommon.DynamicWeatherSelection();
+
             TimeWeatherCommon.WeatherCycle weatherCycle = null;
             if (!string.IsNullOrEmpty(weatherSelection.Dynamic.CycleName) &&
                 TimeWeatherCommon.WeatherCyclesDict.TryGetValue(weatherSelection.Dynamic.CycleName, out weatherCycle))
@@ -792,7 +797,7 @@ namespace vMenuServer
                 if (firstCycle != null)
                 {
                     weatherSelection.Dynamic.CycleName = firstCycle.Name;
-                    weatherSelection.Dynamic.Day = weatherSelection.Dynamic.Day / firstCycle.Days;
+                    weatherSelection.Dynamic.Day = GetRandomWeatherCycleDay(weatherSelection.Dynamic.Day, firstCycle);
                 }
                 else
                 {
@@ -810,7 +815,6 @@ namespace vMenuServer
             SetServerTime(time);
 
             var weatherSelection = TimeWeatherCommon.GetServerWeatherSelection();
-            FixInvalidWeatherSelection(weatherSelection);
             SetServerWeatherSelection(weatherSelection);
         }
 
@@ -822,8 +826,22 @@ namespace vMenuServer
 
         public void SetServerWeatherSelection(TimeWeatherCommon.ServerWeatherSelection serverWeatherSelection)
         {
+            serverWeatherSelection = serverWeatherSelection ?? new TimeWeatherCommon.ServerWeatherSelection();
+            FixInvalidWeatherSelection(serverWeatherSelection);
+
             var json = JsonConvert.SerializeObject(serverWeatherSelection);
             SetConvarReplicated(Setting.vmenu_server_weather.ToString(), json);
+
+            if (serverWeatherSelection.IsDynamic)
+            {
+                UpdateDynamicWeather();
+            }
+            else
+            {
+                SetServerWeather(serverWeatherSelection.Static);
+            }
+
+            lastServerWeatherSelectionJson = json;
         }
 
         public void SetServerWeather(TimeWeatherCommon.WeatherState serverWeather)
@@ -873,6 +891,11 @@ namespace vMenuServer
             {
                 try
                 {
+                    if (GetSettingsString(Setting.vmenu_server_weather, "{}") != lastServerWeatherSelectionJson)
+                    {
+                        SetServerWeatherSelection(TimeWeatherCommon.GetServerWeatherSelection());
+                    }
+
                     var time = TimeWeatherCommon.GetServerTime();
                     if (!time.Frozen)
                     {
@@ -938,22 +961,7 @@ namespace vMenuServer
         {
             var value = JsonConvert.DeserializeObject<TimeWeatherCommon.ServerWeatherSelection>(json);
 
-            FixInvalidWeatherSelection(value);
             SetServerWeatherSelection(value);
-
-            if (value.IsDynamic)
-            {
-                UpdateDynamicWeather();
-            }
-            else
-            {
-                SetServerWeather(new TimeWeatherCommon.WeatherState
-                {
-                    WeatherType = value.Static.WeatherType,
-                    Snow = value.Static.Snow,
-                    Blackout = value.Static.Blackout,
-                });
-            }
         }
         #endregion
 
